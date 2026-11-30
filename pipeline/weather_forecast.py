@@ -4,7 +4,7 @@ Runs in the hourly job. Every run replaces the future hours in
 weather_forecast with the newest Open-Meteo forecast and keeps the last two
 days of past hours. If Open-Meteo can't be reached, the rows already stored
 are left untouched, the run gets a warning annotation and the script exits 0.
-It exits 1 (red) only if Open-Meteo has failed three runs in a row or the
+It exits 1 (red) only if Open-Meteo has failed six runs in a row or the
 database fails (see pulse/feedstatus.py).
 """
 

@@ -76,7 +76,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
       # Weather for the Plan page. An Open-Meteo outage is a warning and the old
-      # rows are kept; this step fails only on the third outage in a row or if
+      # rows are kept; this step fails only on the sixth outage in a row or if
       # the database does.
       - name: Weather forecast
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}

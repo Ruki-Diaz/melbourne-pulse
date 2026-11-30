@@ -159,13 +159,14 @@ The hourly job reads four outside feeds: three from the City of Melbourne (`pede
 | What you see | What happened | What to do |
 |---|---|---|
 | **Green run with a yellow warning** `Feed failed: parking` (on the run's Summary page, under Annotations) | That one feed errored, timed out or sent no rows this run. The other feeds were saved and the site was refreshed. No email is sent. | Nothing. Pedestrian counts are re-read for the last 24 hours on every run, so the gap fills itself. A missed `parking` run leaves that hour out of `parking_hourly` for good; the live map just shows the previous hour's bays until the next run. |
-| **Red run** with `Feed stale: parking` | The same feed has failed **3 runs in a row**. GitHub emails you. Every later run stays red until the feed works again. | Open the dataset on https://data.melbourne.vic.gov.au (or https://open-meteo.com for `weather`). If it is down there too, wait: the first good run clears the count by itself. If it works there, the dataset id or its fields have changed: run `cd pipeline && ../.venv/bin/python fetch.py --dry-run` and read the error. |
+| **Red run** with `Feed stale: parking` | The same feed has failed **3 runs in a row** (**6** for `weather`). GitHub emails you. Every later run stays red until the feed works again. | Open the dataset on https://data.melbourne.vic.gov.au (or https://open-meteo.com for `weather`). If it is down there too, wait: the first good run clears the count by itself. If it works there, the dataset id or its fields have changed: run `cd pipeline && ../.venv/bin/python fetch.py --dry-run` and read the error. |
 | **Red run** with `All feeds failed` | All three city feeds failed in the same run, so nothing new was saved. | The same as above. The site keeps showing its last data with the amber "Last updated X h ago". |
 | **Red run** ending in a Python traceback | A database write failed (Neon unreachable, a bad `DATABASE_URL`, a schema problem). | Copy the last lines of the log. Check https://neonstatus.com and the Neon console. |
 
 Things worth knowing:
 
 - "3 runs in a row" counts every run that fetches, including the :17 backup run and runs you start by hand. With the normal hourly schedule that is about 3 hours of outage.
+- Weather allows **6** runs in a row (about 6 hours). Open-Meteo has stalled for 3-4 hours at a time (26-28 Nov 2026) while the stored 48-hour forecast kept the Plan page working, so a shorter limit only sent emails that needed no action.
 - The count lives in the `feed_status` table. To see it: `select * from feed_status;` in the Neon SQL Editor. `last_success_at` is the last time each feed was fetched and saved.
 - To silence a known long outage, there is no switch: the red runs are the alarm. They stop on the first good fetch.
 - A green run with a warning counts as a success for the :17 backup, so the backup does not retry the failed feed that hour.

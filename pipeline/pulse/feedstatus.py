@@ -4,7 +4,7 @@ One feed failing (the city's API or Open-Meteo erroring, timing out or sending
 nothing usable) is routine and heals on the next run, so it is a GitHub warning
 annotation and the run stays green. The run goes red only when
   - every feed of a script failed in the same run, or
-  - the same feed has now failed STALE_AFTER_RUNS runs in a row (counted in the
+  - the same feed has now failed stale_after(feed) runs in a row (counted in the
     feed_status table), so a warning can never hide a long outage.
 A database error is never caught: it ends the script with a traceback, also red.
 """
@@ -16,6 +16,16 @@ from datetime import datetime
 from .timeutil import local
 
 STALE_AFTER_RUNS = 3
+# Weather gets longer: Open-Meteo has had 3-4 hour stalls (26-28 Nov 2026) that
+# turned the run red three times, while the stored 48-hour forecast kept the Plan
+# page working throughout. A gap in the city's feeds loses data; a gap in weather
+# only delays the next forecast.
+STALE_AFTER_RUNS_BY_FEED = {"weather": 6}
+
+
+def stale_after(feed: str) -> int:
+    """How many failed runs in a row turn this feed's run red."""
+    return STALE_AFTER_RUNS_BY_FEED.get(feed, STALE_AFTER_RUNS)
 
 
 def annotate(level: str, title: str, message: str) -> None:
@@ -40,7 +50,7 @@ def exit_code(
     code = 0
     for feed, reason in failures.items():
         runs, last_ok = streaks.get(feed, (1, None))
-        if runs >= STALE_AFTER_RUNS:
+        if runs >= stale_after(feed):
             since = f"last success {local(last_ok):%a %d %b %H:%M %Z}" if last_ok else "no success recorded"
             annotate("error", f"Feed stale: {feed}", f"{feed} has failed {runs} runs in a row ({since}). Latest: {reason}")
             code = 1
