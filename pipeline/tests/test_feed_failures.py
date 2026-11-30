@@ -192,9 +192,10 @@ def down():
     raise requests.ConnectionError("open-meteo is down")
 
 
-def test_open_meteo_down_is_a_warning_until_the_third_run(database, capsys):
+def test_open_meteo_down_is_a_warning_until_the_sixth_run(database, capsys):
+    """Weather allows 6 runs: Open-Meteo stalls for 3-4 hours and the stored 48-hour forecast covers it."""
     refresh = partial(weather_forecast.refresh, database, source=down)
-    assert [refresh(), refresh()] == [0, 0]
+    assert [refresh() for _ in range(5)] == [0, 0, 0, 0, 0]
     assert all(line.startswith("::warning title=Feed failed: weather::") for line in annotations(capsys))
     assert refresh() == 1
     assert annotations(capsys)[0].startswith("::error title=Feed stale: weather::")

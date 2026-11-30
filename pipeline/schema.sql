@@ -118,7 +118,7 @@ create index if not exists feed_quality_anomaly on feed_quality (hour) where ano
 
 -- One row per feed (pedestrian, parking, sensors, weather): how its last hourly fetch went.
 -- consecutive_failures is reset by a success. One failure is only a warning on the run;
--- at 3 in a row the hourly job fails (pipeline/pulse/feedstatus.py). Written by fetch.py and
+-- at 3 in a row (6 for weather) the hourly job fails (pipeline/pulse/feedstatus.py). Written by fetch.py and
 -- weather_forecast.py, which also create the table if it is missing. The website doesn't read it.
 create table if not exists feed_status (
   feed                 text primary key,
