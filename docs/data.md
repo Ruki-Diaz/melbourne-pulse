@@ -45,6 +45,14 @@ still show its last known status. The map and the "% free" stat should only coun
 bays with `lastupdated` in the last 24 h. The others can be drawn grey as "no
 recent data".
 
+**A frozen feed.** From 12 Dec 2026 7:41pm (AEDT) the dataset kept answering
+with every bay exactly as it was then: no `lastupdated` moved for days. Nothing
+in a single read looks wrong, so `fetch.py` checks the newest `lastupdated`
+across all bays: if it is over 2 hours old (`FROZEN_AFTER` in
+`pulse/aggregate.py`) the feed counts as failed, no hour goes into
+`parking_hourly`, and the map's bays are all marked stale. The 24 hours stored
+from the frozen copy (12 Dec 8pm to 13 Dec 7pm) were deleted.
+
 ## 2. `pedestrian-counting-system-past-hour-counts-per-minute`
 
 Despite the name, this is a **rolling window of about 26 hours**, not one hour.

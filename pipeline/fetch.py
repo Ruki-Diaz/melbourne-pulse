@@ -7,8 +7,11 @@ Pulls three feeds, aggregates them to hourly rows, and upserts:
   latest             slim current state for the website
 Rows older than 90 days are trimmed. If a feed fails the others are still
 saved, the run gets a warning annotation naming the feed, and the script exits
-0. It exits 1 (red) only if every feed failed, the same feed has failed three
-runs in a row, or a database write failed (see pulse/feedstatus.py).
+0. A parking feed whose newest bay report is over 2 hours old counts as failed
+(frozen), so an old reading is never stored as a new hour. It exits 1 (red) only
+if every feed failed, the same feed has just failed three runs in a row (then
+once a day while it stays down), or a database write failed (see
+pulse/feedstatus.py).
 """
 
 from __future__ import annotations
@@ -30,6 +33,10 @@ WINDOW_HOURS = 24
 FEEDS = ("pedestrian", "parking", "sensors")
 
 
+class FrozenFeed(Exception):
+    """The feed answers, but with the same old data (see aggregate.FROZEN_AFTER)."""
+
+
 @dataclass
 class Feeds:
     now: datetime
@@ -37,6 +44,8 @@ class Feeds:
     # Newest minute each sensor has reported: tells a finished hour from one still arriving.
     watermarks: dict[int, datetime] = field(default_factory=dict)
     bays: list[dict] | None = None
+    # When the parking feed has frozen: its bays, every one marked stale.
+    frozen_bays: list[dict] | None = None
     sensors: list[dict] | None = None
     failures: dict[str, str] = field(default_factory=dict)  # feed -> why it failed
 
@@ -70,10 +79,20 @@ def collect(now: datetime | None = None) -> Feeds:
         feeds.watermarks = aggregate.sensor_watermarks(rows)
         return aggregate.pedestrian_hourly(rows, window_start)
 
+    def parking():
+        rows = api.export(api.PARKING)
+        bays = aggregate.slim_parking(rows, feeds.now)
+        newest = aggregate.newest_bay_update(rows)
+        if bays and (newest is None or newest < feeds.now - aggregate.FROZEN_AFTER):
+            # No hour is stored (it would repeat an old reading), but the map is told
+            # that no bay's status is current, so the site shows no "% free".
+            feeds.frozen_bays = [{**b, "stale": True} for b in bays]
+            since = f"{local(newest):%a %d %b %H:%M %Z}" if newest else "ever"
+            raise FrozenFeed(f"the feed is frozen: no bay has reported since {since}")
+        return bays
+
     feeds.pedestrian = attempt("pedestrian", pedestrian)
-    feeds.bays = attempt(
-        "parking", lambda: aggregate.slim_parking(api.export(api.PARKING), feeds.now)
-    )
+    feeds.bays = attempt("parking", parking)
     feeds.sensors = attempt(
         "sensors", lambda: aggregate.slim_sensors(api.export(api.SENSOR_LOCATIONS))
     )
@@ -165,6 +184,10 @@ def save(feeds: Feeds) -> dict:
                 db.upsert_parking_hour(conn, floor_hour(feeds.now), aggregate.parking_hourly(feeds.bays))
                 db.upsert_latest(conn, "parking", feeds.bays)
             print(f"[parking] saved {len(feeds.bays):,} bays")
+        elif feeds.frozen_bays:
+            with conn.transaction():
+                db.upsert_latest(conn, "parking", feeds.frozen_bays)
+            print(f"[parking] feed frozen: {len(feeds.frozen_bays):,} bays saved for the map, all stale; no hour stored")
         if feeds.sensors:
             with conn.transaction():
                 db.upsert_latest(conn, "sensors", feeds.sensors)

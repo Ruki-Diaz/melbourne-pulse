@@ -1,6 +1,6 @@
 """One feed failing is a warning; every feed, a repeat offender or the database failing is red."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 
 import pytest
@@ -217,3 +217,19 @@ def test_a_long_outage_is_red_once_then_yellow_and_red_again_each_day(capsys):
 def test_weather_reminds_on_the_same_daily_rhythm_from_its_sixth_run(capsys):
     codes = [feedstatus.exit_code({"weather": "timeout"}, {"weather": (runs, None)}, all_failed=False) for runs in range(1, 32)]
     assert [runs for runs, code in enumerate(codes, 1) if code] == [6, 30]
+
+
+def test_a_frozen_parking_feed_is_a_failure_and_stores_no_hour(city, database, parking_rows, capsys):
+    """From 12 Dec 2026 the city served the same 7:41pm bays for days; each run stored them as a new hour."""
+    for row in parking_rows:  # every bay last reported 3 hours ago
+        row["lastupdated"] = (NOW - timedelta(hours=3)).isoformat()
+    assert fetch.main() == 0
+    (warning,) = annotations(capsys)
+    assert warning.startswith("::warning title=Feed failed: parking::") and "the feed is frozen" in warning
+    assert not database.wrote("parking_hourly")  # an old reading is never stored as a new hour
+    assert database.wrote("latest")  # the map still gets the bays, every one marked stale
+    assert database.status["parking"][0] == 1
+
+
+def test_a_parking_feed_reporting_recently_is_not_frozen(city, database):
+    assert fetch.main() == 0 and database.wrote("parking_hourly")

@@ -9,6 +9,11 @@ from datetime import datetime, timedelta
 from .timeutil import HOUR, floor_hour, local, parse_ts
 
 STALE_AFTER = timedelta(hours=24)
+# Over 6,000 bay sensors report all day and night, so the newest report across all
+# of them is minutes old. Hours old means the city's feed has frozen: on 12 Dec
+# 2026 it kept serving the 7:41pm snapshot for days, and each run stored it again
+# as a new hour.
+FROZEN_AFTER = timedelta(hours=2)
 # A sensor has finished reporting an hour once its newest minute is this far into
 # it or later. 5-minute sensors end an hour at :55, and sensors upload in batches
 # that can trail the rest of the feed by an hour or more.
@@ -130,6 +135,12 @@ def slim_parking(rows: list[dict], now: datetime) -> list[dict]:
             }
         )
     return bays
+
+
+def newest_bay_update(rows: list[dict]) -> datetime | None:
+    """The most recent lastupdated across every bay in the feed."""
+    stamps = [parse_ts(r["lastupdated"]) for r in rows if r.get("lastupdated")]
+    return max(stamps) if stamps else None
 
 
 def parking_hourly(bays: list[dict]) -> dict:

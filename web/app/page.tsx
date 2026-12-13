@@ -10,7 +10,7 @@ import {
 } from "@/lib/db";
 import { forDisplay, headline } from "@/lib/feed-anomaly";
 import { getRainOutlook } from "@/lib/plan";
-import { buildTime } from "@/lib/freshness";
+import { buildTime, countsAsOf, staleHeadline } from "@/lib/freshness";
 import { buildSeriesBySensor, floorHour, HOUR_MS } from "@/lib/series";
 import { HeroWrapper } from "@/components/landing/HeroWrapper";
 import { StatStrip } from "@/components/landing/StatStrip";
@@ -44,7 +44,9 @@ export default async function HomePage() {
   const feedAnomaly = await getFeedAnomaly(pedestrian?.payload?.hour);
 
   const { now, renderedAt } = buildTime();
-  const updatedAt = pedestrian?.updatedAt.toISOString() ?? null;
+  // How old the figures are: the end of the hour they count, not the last write
+  // (a frozen city feed was re-written hourly while its newest hour stayed put).
+  const updatedAt = countsAsOf(pedestrian?.payload?.hour, pedestrian?.updatedAt);
 
   const sensorLookup = new Map<number, SensorMeta>();
   sensorMetaList?.payload?.forEach((s) => sensorLookup.set(s.location_id, s));
@@ -138,6 +140,7 @@ export default async function HomePage() {
         renderedAt={renderedAt}
         title="Melbourne, live."
         description={
+          staleHeadline(pedestrian?.payload?.hour, now) ||
           headline(summary?.payload?.text, feedAnomaly) ||
           "See how busy the CBD is right now, and what the next 24 hours look like."
         }

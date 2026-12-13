@@ -48,3 +48,35 @@ export function buildTime(): { now: number; renderedAt: string } {
   const now = Date.now();
   return { now, renderedAt: new Date(now).toISOString() };
 }
+
+/**
+ * The headline when the newest counts are from an hour that ended over LIVE_FOR_MS
+ * ago, or null while they are current. The stored sentence ("Melbourne's CBD is
+ * 11% quieter...") reads as now; during an outage of the city's feed (from 12 Dec
+ * 2026) it stayed up for days, so it is replaced by one that says when the figures
+ * are from.
+ */
+export function staleHeadline(hourIso: string | null | undefined, now: number): string | null {
+  if (!hourIso) return null;
+  const start = Date.parse(hourIso);
+  if (Number.isNaN(start) || now - (start + 3_600_000) < LIVE_FOR_MS) return null;
+  const day = new Date(start).toLocaleDateString("en-AU", {
+    weekday: "long",
+    day: "numeric",
+    month: "short",
+    timeZone: "Australia/Melbourne",
+  });
+  return `The city's sensors haven't sent new counts since ${day.replace(",", "")}, ${melbourneHourLabel(hourIso)}. The figures below are from that hour.`;
+}
+
+/**
+ * When the newest counts are as of: the end of their hour, or the time they were
+ * written if that is earlier. Normally the two are minutes apart; when the city's
+ * feed freezes, the pipeline keeps re-writing the same old hour, and only the
+ * hour says how old the figures really are.
+ */
+export function countsAsOf(hourIso: string | null | undefined, writtenAt: Date | null | undefined): string | null {
+  const ends = hourIso ? Date.parse(hourIso) + 3_600_000 : NaN;
+  if (!writtenAt) return Number.isNaN(ends) ? null : new Date(ends).toISOString();
+  return Number.isNaN(ends) ? writtenAt.toISOString() : new Date(Math.min(ends, writtenAt.getTime())).toISOString();
+}
