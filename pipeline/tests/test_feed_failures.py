@@ -200,3 +200,20 @@ def test_open_meteo_down_is_a_warning_until_the_sixth_run(database, capsys):
     assert refresh() == 1
     assert annotations(capsys)[0].startswith("::error title=Feed stale: weather::")
     assert not database.wrote("weather_forecast")  # the last good rows are kept throughout
+
+
+def test_a_long_outage_is_red_once_then_yellow_and_red_again_each_day(capsys):
+    """The city's pedestrian feed was empty for days from 13 Dec 2026: one email a day, not one an hour."""
+    codes = {
+        runs: feedstatus.exit_code({"pedestrian": "no usable rows"}, {"pedestrian": (runs, None)}, all_failed=False)
+        for runs in range(1, 60)
+    }
+    assert [runs for runs, code in codes.items() if code] == [3, 27, 51]
+    lines = annotations(capsys)
+    assert lines[3].startswith("::warning title=Feed still stale: pedestrian::")
+    assert "4 runs in a row" in lines[3] and "Red again at run 27 if still down" in lines[3]
+
+
+def test_weather_reminds_on_the_same_daily_rhythm_from_its_sixth_run(capsys):
+    codes = [feedstatus.exit_code({"weather": "timeout"}, {"weather": (runs, None)}, all_failed=False) for runs in range(1, 32)]
+    assert [runs for runs, code in enumerate(codes, 1) if code] == [6, 30]

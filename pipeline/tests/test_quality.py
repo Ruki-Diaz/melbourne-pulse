@@ -417,3 +417,40 @@ def test_a_repaired_feed_fault_hour_is_unflagged_and_keeps_its_resolution():
 def test_an_old_row_left_partial_is_repaired_and_completed():
     ours = {OLD: {1: None}}  # stale_partials() marks it None: always differs from the published figure
     assert audit.repairs(ours, {OLD: {1: 212}}, NOW) == [(212, 1, OLD)]
+
+
+# --- Backfilling hours the live feed never gave us (audit.py --resolve) ---
+
+class StoredHours:
+    """pedestrian_hourly as a set of (location_id, hour), answering the two reads missing_hours() makes."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self, sql, params):
+        (since,) = params
+        rows = [r for r in self.rows if r[1] >= since]
+        column = 1 if "distinct hour" in sql else 0
+        return [(value,) for value in {r[column] for r in rows}]
+
+
+def test_hours_missing_altogether_are_found_once_two_days_old():
+    start = NOW - timedelta(days=5)
+    gap = [start + timedelta(hours=k) for k in range(3)]  # the whole feed down for 3 hours
+    rows = {(lid, start - timedelta(hours=1)) for lid in (1, 2)} | {(1, start + timedelta(hours=3))}
+    missing, sensors = audit.missing_hours(StoredHours(rows), NOW)
+    assert gap == [h for h in missing if start - timedelta(hours=1) <= h <= start + timedelta(hours=3)]
+    assert all(h <= NOW - audit.REPAIR_AFTER for h in missing)  # the city may still revise younger hours
+    assert min(missing) >= NOW - timedelta(days=audit.BACKFILL_DAYS) - timedelta(hours=1)
+    assert sensors == {1, 2}
+
+
+def test_a_missing_hour_is_filled_with_the_citys_figures_for_live_feed_sensors_only():
+    published, unpublished = OLD, OLD + timedelta(hours=1)
+    city = {published: {1: 500, 2: 0, 9: 777}}  # sensor 9 is not in the live feed
+    assert audit.backfills([published, unpublished], {1, 2}, city) == [(1, published, 500), (2, published, 0)]
+
+
+def test_nothing_before_the_live_feed_started_is_ever_backfilled():
+    missing, _ = audit.missing_hours(StoredHours(set()), audit.LIVE_FEED_SINCE + timedelta(days=3))
+    assert missing[0] == audit.LIVE_FEED_SINCE

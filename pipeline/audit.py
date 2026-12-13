@@ -21,6 +21,9 @@ flagged hour (confirmed_real: unflagged; confirmed_fault: the live feed was
 incomplete), and then repairs our table: every stored sensor-hour at least 2
 days old that differs from the city's published figure is set to it. A
 confirmed_fault hour holds the right counts after that, so it is unflagged.
+Last it backfills: an hour of the last 14 days with no stored row at all (the
+live feed was down, as from 13 Dec 2026) is filled in from the city's published
+figures once it is 2 days old, for the sensors the live feed carries.
 Parking is a live reading, so the recomputed figure is as of now while the
 database's is from the last hourly run.
 
@@ -44,7 +47,7 @@ import requests
 
 from pulse import aggregate, api, db
 from pulse.history import complete_days
-from pulse.timeutil import HOUR, UTC, local, parse_ts
+from pulse.timeutil import HOUR, UTC, floor_hour, local, parse_ts
 from pulse.typical import WEEKS
 
 SITE = "https://melbourne-pulse-au.vercel.app"
@@ -60,6 +63,7 @@ HOURLY_DAYS = 4
 # so an hour is only repaired from its figures once it is this old; a 4-day window
 # repairs each hour on 2-3 consecutive days and follows the revisions.
 REPAIR_AFTER = timedelta(days=2)
+BACKFILL_DAYS = 14  # how far back an hour missing altogether is still filled in
 RESOLVE_DAYS = 60  # how far back an unresolved flag is still looked up
 # The first hour our table took from the live feed (Wed 30 Sep 2026, 3pm Melbourne).
 # Everything before it was copied in from the city's hourly dataset by
@@ -272,6 +276,42 @@ def repair(conn, fixes: list[tuple[int, int, datetime]]) -> int:
         ).rowcount
 
 
+def missing_hours(conn, now: datetime, days: int = BACKFILL_DAYS) -> tuple[list[datetime], set[int]]:
+    """Hours of the last `days` with no stored row at all, old enough to repair, and the sensors the live feed carries.
+
+    An hour is missing when the whole live feed was down (the city's per-minute
+    dataset was empty from 13 Dec 2026). The sensors are every one stored in the
+    same `days`, so a filled hour keeps the same sensors as the hours around it.
+    Two small reads: a few hundred timestamps and about a hundred ids.
+    """
+    since = max(floor_hour(now - timedelta(days=days)), LIVE_FEED_SINCE)
+    until = now - REPAIR_AFTER
+    stored = {row[0] for row in conn.execute("select distinct hour from pedestrian_hourly where hour >= %s", (since,))}
+    sensors = {row[0] for row in conn.execute("select distinct location_id from pedestrian_hourly where hour >= %s", (since,))}
+    missing, hour = [], since
+    while hour <= until:  # the same age rule as repairs()
+        if hour not in stored:
+            missing.append(hour)
+        hour += HOUR
+    return missing, sensors
+
+
+def backfills(missing: list[datetime], sensors: set[int], city: dict[datetime, dict[int, int]]) -> list[tuple[int, datetime, int]]:
+    """(location_id, hour, city count) for each missing hour the city has published, live-feed sensors only."""
+    return [(lid, hour, city[hour][lid]) for hour in missing if hour in city for lid in sorted(sensors & set(city[hour]))]
+
+
+def backfill(conn, rows: list[tuple[int, datetime, int]]) -> None:
+    """Insert the city's figures for hours we never stored. Rows already there are left alone."""
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.executemany(
+                "insert into pedestrian_hourly (location_id, hour, count, is_partial) values (%s, %s, %s, false) "
+                "on conflict (location_id, hour) do nothing",
+                rows,
+            )
+
+
 def report_hourly(hours: list[dict], flagged: set[datetime]) -> bool:
     """Print the comparison with the city's hourly dataset. True if every compared hour matched."""
     bad = [h for h in hours if h["mismatch"]]
@@ -326,11 +366,30 @@ def resolve_flagged(days: int = HOURLY_DAYS) -> int:
             ours.setdefault(hour, {}).update(sensors)
         fixes = repairs(ours, city, now)
         unflagged = repair(conn, fixes) if fixes else 0
+        missing, sensors = missing_hours(conn, now)
+        filled = []
+        if missing:
+            start = local(missing[0]).date()
+            try:
+                published = city if city and start >= min(local(h).date() for h in city) else city_hourly(start)
+            except Exception as exc:  # noqa: BLE001 - same rule as above: try again tomorrow
+                print(f"[backfill] could not read the city's hourly dataset ({exc}); nothing filled", file=sys.stderr)
+                published = {}
+            filled = backfills(missing, sensors, published)
+            if filled:
+                backfill(conn, filled)
     print(f"[resolve] {done['confirmed_real']} hours confirmed real and unflagged; {done['confirmed_fault']} confirmed as a feed fault")
     print(
         f"[repair] {len(fixes)} sensor-hours in {len({h for _, _, h in fixes})} hours set to the city's published figures; "
         f"{unflagged} feed-fault hours unflagged now their counts are right"
     )
+    if missing:
+        done_hours = {h for _, h, _ in filled}
+        print(
+            f"[backfill] {len(missing)} hours with no stored counts ({local(missing[0]):%a %d %b %H:00} to {local(missing[-1]):%a %d %b %H:00}); "
+            f"{len(done_hours)} filled from the city's published figures ({len(filled)} sensor-hours), "
+            f"{len(missing) - len(done_hours)} not published yet"
+        )
     return 0
 
 

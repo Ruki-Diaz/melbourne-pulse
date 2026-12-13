@@ -33,7 +33,8 @@ jobs:
 
       # Settle yesterday's flagged hours against the city's published hourly totals
       # (confirmed real or confirmed feed fault), then repair our stored counts to the
-      # city's figures for every hour at least 2 days old. Runs first so the forecast
+      # city's figures for every hour at least 2 days old, and fill in hours with no
+      # stored counts at all (live feed down) the same way. Runs first so the forecast
       # below uses the outcome. It never fails the job on a city API problem.
       - name: Resolve flagged hours
         working-directory: pipeline

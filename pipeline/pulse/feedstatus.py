@@ -4,8 +4,12 @@ One feed failing (the city's API or Open-Meteo erroring, timing out or sending
 nothing usable) is routine and heals on the next run, so it is a GitHub warning
 annotation and the run stays green. The run goes red only when
   - every feed of a script failed in the same run, or
-  - the same feed has now failed stale_after(feed) runs in a row (counted in the
-    feed_status table), so a warning can never hide a long outage.
+  - the same feed has just reached stale_after(feed) failed runs in a row
+    (counted in the feed_status table), so a warning can never hide a long outage.
+A feed that stays down is red once, then a yellow "still stale" warning each run,
+and red again every REMIND_EVERY_RUNS runs (a day) while it is still down. The
+city's pedestrian feed was empty for days from 13 Dec 2026; red every hour sent
+an email every hour for an outage only the city could fix.
 A database error is never caught: it ends the script with a traceback, also red.
 """
 
@@ -21,6 +25,10 @@ STALE_AFTER_RUNS = 3
 # page working throughout. A gap in the city's feeds loses data; a gap in weather
 # only delays the next forecast.
 STALE_AFTER_RUNS_BY_FEED = {"weather": 6}
+
+
+# Once a feed is stale, how often its run goes red again while it stays down.
+REMIND_EVERY_RUNS = 24
 
 
 def stale_after(feed: str) -> int:
@@ -50,10 +58,15 @@ def exit_code(
     code = 0
     for feed, reason in failures.items():
         runs, last_ok = streaks.get(feed, (1, None))
-        if runs >= stale_after(feed):
+        threshold = stale_after(feed)
+        if runs >= threshold:
             since = f"last success {local(last_ok):%a %d %b %H:%M %Z}" if last_ok else "no success recorded"
-            annotate("error", f"Feed stale: {feed}", f"{feed} has failed {runs} runs in a row ({since}). Latest: {reason}")
-            code = 1
+            message = f"{feed} has failed {runs} runs in a row ({since}). Latest: {reason}"
+            if (runs - threshold) % REMIND_EVERY_RUNS == 0:
+                annotate("error", f"Feed stale: {feed}", message)
+                code = 1
+            else:
+                annotate("warning", f"Feed still stale: {feed}", f"{message}. Red again at run {runs + REMIND_EVERY_RUNS - (runs - threshold) % REMIND_EVERY_RUNS} if still down")
         else:
             annotate("warning", f"Feed failed: {feed}", f"{feed} failed this run ({runs} in a row): {reason}")
     if all_failed:
